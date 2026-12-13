@@ -1,0 +1,39 @@
+# Ambiente virtual e Python
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Imagens histopatológicas (WSI), caches e artefatos gerados
+*.czi
+*.svs
+*.tif
+*.tiff
+*.dcm
+*.npz
+*.pth
+*.pt
+*.h5
+*.zip
+*.tar
+*.tar.gz
+data/*/tiles/
+data/*/embeddings/
+data/*/thumbnails/
+data/*/_batch_tmp/
+data/*/_gdc_tmp/
+data/panda/train.csv
+models/
+images/
+
+# Ferramentas binárias e credenciais
+tools/gdc-client*
+kaggle.json
+access_token
+.env
+
+# Arquivos de sistema
+.DS_Store
+Thumbs.db

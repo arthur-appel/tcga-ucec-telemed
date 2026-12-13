@@ -1,0 +1,24 @@
+# Nota: PyTorch (torch e torchvision) é instalado separado para escolher CPU ou CUDA:
+# - ThinkPad (CPU): pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# - PC com RTX / DGX (CUDA): pip install torch torchvision
+
+# Leitura de WSI (Whole Slide Images)
+openslide-python
+openslide-bin
+pylibczirw
+tifffile
+pillow
+
+# Dados, visualização e ML
+numpy
+pandas
+matplotlib
+scikit-learn
+timm
+transformers
+tqdm
+
+# Download de datasets e notebooks
+kaggle
+ipykernel
+jupyter
