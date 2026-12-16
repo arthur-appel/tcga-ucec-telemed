@@ -34,6 +34,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from PIL import Image
+from tqdm import tqdm
 
 
 class GatedABMIL(nn.Module):
@@ -161,8 +162,11 @@ def compute_metrics(y_true: np.ndarray, y_prob: np.ndarray, threshold: float = 0
 
 
 def train_fold(
+    fold_idx: int,
+    n_splits: int,
     train_df: pd.DataFrame,
     val_df: pd.DataFrame,
+    feature_cache: dict[str, torch.Tensor],
     embed_dim: int,
     device: torch.device,
     epochs: int,
@@ -184,12 +188,13 @@ def train_fold(
     best_metrics = {}
     best_preds: list[tuple[int, float, np.ndarray]] = []
 
-    for epoch in range(1, epochs + 1):
+    pbar = tqdm(range(1, epochs + 1), desc=f"Fold {fold_idx}/{n_splits}", leave=True)
+    for epoch in pbar:
         model.train()
         train_shuffled = train_df.sample(frac=1.0, random_state=epoch)
+        running_loss = 0.0
         for _, row in train_shuffled.iterrows():
-            data = torch.load(row["pt_path"], map_location="cpu", weights_only=False)
-            feats = data["features"].to(device)
+            feats = feature_cache[row["file_name"]].to(device, dtype=torch.float32, non_blocking=True)
             label = torch.tensor(float(row["tp53_mutated"]), device=device)
 
             optimizer.zero_grad()
@@ -198,16 +203,17 @@ def train_fold(
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
+            running_loss += float(loss.item())
 
         scheduler.step()
+        avg_loss = running_loss / max(len(train_shuffled), 1)
 
         # Avaliação no fold de validação
         model.eval()
         val_probs, val_labels, fold_preds = [], [], []
         with torch.inference_mode():
             for idx, row in val_df.iterrows():
-                data = torch.load(row["pt_path"], map_location="cpu", weights_only=False)
-                feats = data["features"].to(device)
+                feats = feature_cache[row["file_name"]].to(device, dtype=torch.float32, non_blocking=True)
                 logit, attn = model(feats)
                 prob = float(torch.sigmoid(logit).item())
                 val_probs.append(prob)
@@ -225,6 +231,12 @@ def train_fold(
                 {"model_state_dict": model.state_dict(), "embed_dim": embed_dim, "metrics": metrics},
                 save_path,
             )
+
+        pbar.set_postfix(
+            loss=f"{avg_loss:.3f}",
+            val_auc=f"{metrics['roc_auc']:.3f}",
+            best_auc=f"{best_score:.3f}",
+        )
 
     return best_metrics, best_preds
 
@@ -268,6 +280,12 @@ def main() -> None:
     print(f"Dispositivo: {device} | Embeddings: {args.model} (dim={embed_dim})")
     print(f"Lâminas disponíveis: {len(df)} | Pacientes únicos: {df['patient_id'].nunique()} | Folds: {n_splits}")
 
+    # Carrega todos os embeddings 1 única vez na RAM em float16 (evita reler NFS a cada época)
+    feature_cache: dict[str, torch.Tensor] = {}
+    for _, row in tqdm(df.iterrows(), total=len(df), desc="Carregando .pt na RAM"):
+        data = torch.load(row["pt_path"], map_location="cpu", weights_only=False)
+        feature_cache[row["file_name"]] = data["features"].to(torch.float16)
+
     sgkf = StratifiedGroupKFold(n_splits=n_splits)
     oof_probs = np.zeros(len(df), dtype=np.float32)
     oof_attns: dict[int, tuple[float, np.ndarray]] = {}
@@ -277,8 +295,11 @@ def main() -> None:
         tr_df = df.iloc[tr_idx]
         va_df = df.iloc[va_idx]
         metrics, fold_preds = train_fold(
+            fold_idx=fold,
+            n_splits=n_splits,
             train_df=tr_df,
             val_df=va_df,
+            feature_cache=feature_cache,
             embed_dim=embed_dim,
             device=device,
             epochs=args.epochs,
